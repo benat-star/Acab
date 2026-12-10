@@ -1,0 +1,97 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#111111">
+<title>Recuérdame</title>
+<script src="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/dist/face-api.js"></script>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;background:#111;color:#fff;font-family:system-ui,sans-serif;display:flex;flex-direction:column;height:100vh}
+  #cam{position:relative;flex:1;min-height:0;background:#000}
+  video,canvas{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+  #name{padding:16px;text-align:center;font-size:2.2rem;font-weight:700;min-height:6rem;background:#1b1b1b}
+  #name small{display:block;font-size:1.4rem;font-weight:400;color:#9be29b}
+  #bar{display:flex;gap:8px;padding:8px;background:#222}
+  button{flex:1;padding:14px;font-size:1rem;border:0;border-radius:10px;background:#2d6cdf;color:#fff}
+  #panel{display:none;padding:10px;background:#222}
+  #panel input{width:100%;padding:12px;margin-bottom:8px;font-size:1rem;border-radius:8px;border:0}
+  #msg{font-size:.9rem;color:#ccc;padding:4px 10px}
+</style>
+</head>
+<body>
+<div id="cam"><video id="v" autoplay playsinline muted></video><canvas id="c"></canvas></div>
+<div id="name">Cargando…</div>
+<div id="panel">
+  <input id="n" placeholder="Nombre (ej. Marta)">
+  <input id="r" placeholder="Quién es (ej. Tu nieta)">
+  <button id="cap">Capturar cara</button>
+  <div id="msg"></div>
+</div>
+<div id="bar"><button id="add">Añadir familiar</button><button id="del">Borrar todo</button></div>
+<script>
+const M="https://cdn.jsdelivr.net/npm/@vladmandic/face-api@1.7.12/model/";
+const $=id=>document.getElementById(id);
+const v=$("v"),c=$("c"),nameEl=$("name"),msg=$("msg");
+let people=[];
+try{people=JSON.parse(localStorage.getItem("fam")||"[]")}catch(e){}
+const save=()=>{try{localStorage.setItem("fam",JSON.stringify(people))}catch(e){}};
+const opts=new faceapi.TinyFaceDetectorOptions({inputSize:320,scoreThreshold:.5});
+
+function match(d){
+  let best=null,bd=1;
+  for(const p of people)for(const s of p.d){
+    const x=faceapi.euclideanDistance(d,new Float32Array(s));
+    if(x<bd){bd=x;best=p}
+  }
+  return bd<0.5?best:null;
+}
+
+async function init(){
+  await Promise.all([
+    faceapi.nets.tinyFaceDetector.loadFromUri(M),
+    faceapi.nets.faceLandmark68Net.loadFromUri(M),
+    faceapi.nets.faceRecognitionNet.loadFromUri(M)
+  ]);
+  v.srcObject=await navigator.mediaDevices.getUserMedia({video:{facingMode:"user"},audio:false});
+  await v.play();
+  nameEl.textContent="Busca una cara…";
+  loop();
+}
+
+async function loop(){
+  const r=await faceapi.detectAllFaces(v,opts).withFaceLandmarks().withFaceDescriptors();
+  c.width=v.videoWidth;c.height=v.videoHeight;
+  const g=c.getContext("2d");g.clearRect(0,0,c.width,c.height);
+  if(!r.length){nameEl.textContent="Busca una cara…"}
+  else{
+    const big=r.reduce((a,b)=>a.detection.box.area>b.detection.box.area?a:b);
+    for(const f of r){
+      const p=match(f.descriptor),b=f.detection.box;
+      g.lineWidth=5;g.strokeStyle=p?"#3ddc84":"#e5a100";g.strokeRect(b.x,b.y,b.width,b.height);
+    }
+    const p=match(big.descriptor);
+    nameEl.innerHTML=p?`${p.n}<small>${p.r}</small>`:"No lo reconozco";
+  }
+  setTimeout(loop,150);
+}
+
+$("add").onclick=()=>{const p=$("panel");p.style.display=p.style.display=="block"?"none":"block"};
+$("cap").onclick=async()=>{
+  const n=$("n").value.trim(),rel=$("r").value.trim();
+  if(!n){msg.textContent="Escribe el nombre.";return}
+  const f=await faceapi.detectAllFaces(v,opts).withFaceLandmarks().withFaceDescriptors();
+  if(f.length!==1){msg.textContent="Debe verse exactamente una cara.";return}
+  let p=people.find(x=>x.n===n);
+  if(!p){p={n,r:rel,d:[]};people.push(p)}
+  if(rel)p.r=rel;
+  p.d.push(Array.from(f[0].descriptor));save();
+  msg.textContent=`${n}: ${p.d.length} captura(s). Haz 3-5 con distintos ángulos.`;
+};
+$("del").onclick=()=>{if(confirm("¿Borrar todas las caras guardadas?")){people=[];save();msg.textContent="Borrado."}};
+
+init().catch(e=>{nameEl.textContent="Error: "+e.message});
+</script>
+</body>
+</html>
